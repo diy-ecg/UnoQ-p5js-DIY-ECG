@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+._*
+
+# KiCad temporary, cache, lock, and backup files
+*-backups/
+fp-info-cache
+*.kicad_prl
+*.lck
+~*.lck
+_autosave-*
+*.bak
+*.kicad_pcb-bak
+*.kicad_sch-bak
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / IDEs
+.vscode/
+.idea/
