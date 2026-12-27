@@ -1,93 +1,96 @@
-# p5js-ECG – Echtzeit-EKG-Monitor für den Arduino Uno Q
+# p5js-ECG – Real-Time ECG Monitor for the Arduino Uno Q
 
-Browser-basierter Echtzeit-EKG-Monitor in **p5.js** als Frontend für das **[UnoQ_Scope_for_p5js](https://github.com/diy-ecg/UnoQ_Scope_for_p5js)**-Backend auf dem **Arduino Uno Q** (in Kombination mit dem **DIY-ECG Shield v4**).
+Browser-based real-time ECG monitor written in **p5.js** as the frontend for the **[`UnoQ-Backend`](../UnoQ-Backend/)** Arduino App on the **Arduino Uno Q** (paired with the **DIY-ECG Amplifier Shield v4**).
 
 > [!CAUTION]
-> **Wichtiger Hinweis:** Dieses Projekt dient ausschließlich Lehr-, Forschungs- und Experimentierzwecken. Es ist **kein zertifiziertes Medizinprodukt** und darf nicht für klinische oder diagnostische Zwecke eingesetzt werden.
+> **Safety Notice:** This project is intended strictly for educational, research, and experimental purposes. It is **not a certified medical device** and must not be used for clinical or diagnostic purposes. Always power the Arduino Uno Q from a battery / power bank during measurements on a human subject.
 
 ---
 
-## Funktionsumfang
+## Features
 
-- **Echtzeit-EKG-Darstellung (200 Hz, 14-Bit ADC):** Flüssiges, ressourcenschonendes Plotting über die native HTML5-Canvas-2D-API (`drawingContext`) mit vorgerendertem EKG-Millimeterpapier (`createGraphics`) und 20-FPS-Dirty-Flag-Rendering (optimiert für die QRB2210-MPU des Arduino Uno Q).
-- **Modulare digitale Filterkette (live per Button schaltbar):**
-  - Hochpassfilter (Biquad, Standard `1.0 Hz`) gegen Baseline-Drift
-  - Tiefpassfilter (Biquad, Standard `30 Hz`) gegen Muskel-/HF-Rauschen
-  - 50-Hz-Notch-Filter (Biquad, Güte `Q = 3.0`) gegen Netzbrummen
-  - Gleitender Mittelwertfilter (`Avg (4)`, Fensterbreite konfigurierbar)
-  - Adaptiver R-Zacken-Glättungsfilter (schont die steile QRS-Spitze)
-- **Herzratenerkennung (BPM), Polarität & Threshold:**
-  - Automatische R-Zacken-Detektion (2-Sekunden-Fenster mit monotonen Deques, 250 ms Refraktärzeit) in **jedem** Filtermodus
-  - Ein-/ausschaltbare Checkbox mit gestrichelter Threshold-Linie direkt im EKG
-- **Körperspannung in mV (`min`, `max`, `dif`):**
-  - Automatische Umrechnung der 14-Bit-ADC-Werte ($V_{\text{REF}} = 3{,}3\,\text{V}$) unter Berücksichtigung des analogen Verstärkungsfaktors (`ECG_GAIN = 210`).
-- **Elektrodenkontakt-Diagnose (`RE` & `LE`) mit Ampel & Widerstand in `kΩ`:**
-  - Laufende 500-ms-DC-Mittelung auf `A2` (Rechts) und `A3` (Links) gemäß [ECG_Hardware_Handover_p5js.md](ECG_Hardware_Handover_p5js.md)
-  - 4-Stufen-Ampel (`Kein Kabel`, `Kein Kontakt`, `Schlecht`, `Mittel`, `Gut` / `< 250 kΩ`) inkl. DC-Spannung in `mV`
-- **Export & Ableitungsauswahl:**
-  - Ableitungs-Buttons oben rechts (`Lead I`, `Lead II`, `Lead III`)
-  - **Screenshot (`.png`)** und **CSV-Export (`.csv` mit `index,time_sec,value_raw,value_mv`)**
-  - Automatische Dateinamen inkl. Ableitung, aktiven Filtern und Zeitstempel, z. B. `Lead_I_HP_TP_Notch_20261226_125000.png`
+- **Real-Time ECG Plotting (`200 Hz` effective, 14-bit ADC with 5× MCU oversampling):** Smooth, low-overhead plotting via the native HTML5 Canvas 2D API (`drawingContext`), a pre-rendered ECG millimeter grid (`createGraphics`), and 20 FPS dirty-flag rendering optimized for the Arduino Uno Q's QRB2210 Linux MPU.
+- **Modular Digital Filter Chain (live toggle buttons):**
+  - High-pass Biquad filter (default `1.0 Hz`) for baseline-wander removal
+  - Low-pass Biquad filter (default `30 Hz`) for muscle/HF noise suppression
+  - `50 Hz` Notch Biquad filter (`Q = 3.0`) for power-line interference
+  - Moving-average filter (`Avg (4)`, configurable window size)
+  - Adaptive R-peak smoothing filter (preserves steep QRS complexes)
+- **Heart-Rate Detection (BPM), Polarity & Threshold:**
+  - Automatic R-peak detection (2-second sliding window using monotonic deques, `250 ms` refractory period) active in **every** filter mode
+  - Toggleable checkbox displaying the dashed detection threshold directly on the ECG trace
+- **Calibrated Body Voltage in mV (`min`, `max`, `dif`):**
+  - Automatic conversion from 14-bit ADC counts ($V_{\text{REF}} = 3.3\,\text{V}$) accounting for the analog amplifier gain (`ECG_GAIN = 210`).
+- **Switchable Electrode-Contact Diagnostics (`RE` & `LE` on `A2`/`A3` + `D2`/`D3`):**
+  - MCU boxcar averaging (`200 ms` = 10 full 50 Hz cycles @ `200 Hz` → `5 Hz` stream) plus 2-sample browser smoothing (`400 ms`) for exact 50 Hz rejection and −65% Bridge traffic
+  - 4-level traffic-light status (no cable, no contact, poor, medium, good / `< 250 kΩ`) with DC voltage readout in `mV`
+  - **Clickable HUD Toggle:** Clicking the contact box toggles `D2`/`D3` between **`OUTPUT LOW` (`GND`)** (active measurement) and **`INPUT` (Hi-Z)** (measurement off, box greyed out, pull-downs disconnected).
+- **Lead Selection & Export:**
+  - Lead selector buttons (`Lead I`, `Lead II`, `Lead III`)
+  - **PNG Screenshot** and **CSV Export** (`index,time_sec,value_raw,value_mv`)
+  - Automatic filenames including lead, active filters, and timestamp, e.g. `Lead_I_HP_TP_Notch_20261227_125000.png`
 
 ---
 
-## Hardware-Belegung (Shield v4)
+## Hardware Pinout & Sampling Configuration (Shield v4)
 
-| Arduino Uno Q Pin | Signal | MCU-Konfiguration (`fa` / `avg`) | Verwendung im Sketch |
+| Uno Q Pin | Signal | MCU Configuration (`fa` / `avg`) | Usage in Sketch |
 | :---: | :--- | :---: | :--- |
-| **`A0`** | EKG (`Out`) | `1000 Hz / 5` → **`200 Hz`** | Gefilterter EKG-Graph, BPM-Erkennung, `min`/`max`/`dif` in mV |
-| **`A2`** | Kontakt Rechts (`RE`) | `200 Hz / 40` → **`5 Hz`** | `200 ms` MCU-Mittelung + `2`-Sample-Glättung (`400 ms`) $\rightarrow$ Widerstand (`kΩ`) & Ampel |
-| **`A3`** | Kontakt Links (`LE`) | `200 Hz / 40` → **`5 Hz`** | `200 ms` MCU-Mittelung + `2`-Sample-Glättung (`400 ms`) $\rightarrow$ Widerstand (`kΩ`) & Ampel |
+| **`A0`** | ECG (`Out`) | `1000 Hz / 5` → **`200 Hz`** | Filtered ECG trace, BPM detection, `min`/`max`/`dif` in mV |
+| **`A2`** | Contact Right (`RE`) | `200 Hz / 40` → **`5 Hz`** | `200 ms` MCU average + `2`-sample smoothing (`400 ms`) → resistance (`kΩ`) & status |
+| **`A3`** | Contact Left (`LE`) | `200 Hz / 40` → **`5 Hz`** | `200 ms` MCU average + `2`-sample smoothing (`400 ms`) → resistance (`kΩ`) & status |
+| **`D2` / `D3`** | Contact Pull-Down Enable | Digital I/O (`OUTPUT LOW` / `INPUT`) | Pulled to `GND` when contact check is active; switched to high-Z `INPUT` when disabled |
 
-Alle Schaltungsdetails, Formeln und Grenzwerte sind in [ECG_Hardware_Handover_p5js.md](ECG_Hardware_Handover_p5js.md) dokumentiert.
+All circuit details, contact-resistance equations, and thresholds are documented in [`AGENTS.md`](../AGENTS.md).
 
 ---
 
-## Schnellstart
+## Quick Start
 
-1. **Backend starten:** Auf dem Arduino Uno Q die App **[UnoQ_Scope_for_p5js](https://github.com/diy-ecg/UnoQ_Scope_for_p5js)** starten, sodass der lokale Socket.IO-Server unter `http://127.0.0.1:7000` erreichbar ist.
-2. **Frontend öffnen:** `index.html` im Browser (z. B. Firefox auf dem Uno Q oder über den p5.js Web Editor) öffnen.
-3. **Parameter anpassen:** Alle wichtigen Einstellungen liegen zentral am Anfang von [`adc0_scope_demo.js`](adc0_scope_demo.js):
+1. **Start the backend:** Start the [`UnoQ-Backend`](../UnoQ-Backend/) Arduino App on the Arduino Uno Q so the local Socket.IO relay listens on `http://127.0.0.1:7000`.
+2. **Open the frontend:** Open `index.html` in the browser on the Uno Q, or upload the project files to the [p5.js Web Editor](https://editor.p5js.org/).
+3. **Adjust parameters:** All key parameters are grouped at the top of [`adc0_scope_demo.js`](adc0_scope_demo.js):
 
 ```javascript
-const ECG_FA_HZ = 1000;      // Interne MCU-Abtastrate für A0 (Basistakt = 1000 Hz)
-const ECG_AVG = 5;           // 5-fach Oversampling -> 200 Hz Übertragungsrate
+const ECG_FA_HZ = 1000;        // Internal MCU sample rate for A0 (1000 Hz master tick)
+const ECG_AVG = 5;             // 5x oversampling -> 200 Hz output rate
 const ADC_RATE_HZ = ECG_FA_HZ / ECG_AVG;
-const CONTACT_FA_HZ = 200;   // Interne MCU-Abtastrate für A2/A3
-const CONTACT_AVG = 40;      // 40 Samples @ 200 Hz = 200 ms (10×50 Hz) -> 5 Hz Ausgabe
-const CONTACT_AVG_SAMPLES = 2; // Zusätzliche Glättung im Browser (400 ms)
-const ECG_GAIN = 210;        // Verstärkungsfaktor des analogen EKG-Verstärkers
-const HP_FREQ_HZ = 1.0;      // Hochpass-Grenzfrequenz in Hz
-const LP_FREQ_HZ = 30;       // Tiefpass-Grenzfrequenz in Hz
-const NOTCH_FREQ_HZ = 50;    // 50 Hz (Europa) / 60 Hz (USA)
-const NOTCH_Q = 3.0;         // Güte des Notch-Filters
-const AVG_WINDOW = 4;        // Fensterbreite für Moving Average
-const STROKE_WEIGHT = 2;     // Strichstärke der EKG-Linie (1, 2 oder 3)
+const CONTACT_FA_HZ = 200;     // Internal MCU sample rate for A2/A3
+const CONTACT_AVG = 40;        // 40 samples @ 200 Hz = 200 ms (10x 50 Hz) -> 5 Hz output
+const CONTACT_AVG_SAMPLES = 2; // Additional browser smoothing (400 ms)
+const CONTACT_PIN_RE = 2;      // D2 pull-down pin for RE (A2)
+const CONTACT_PIN_LE = 3;      // D3 pull-down pin for LE (A3)
+const ECG_GAIN = 210;          // Analog ECG amplifier gain
+const HP_FREQ_HZ = 1.0;        // High-pass cutoff frequency (Hz)
+const LP_FREQ_HZ = 30;         // Low-pass cutoff frequency (Hz)
+const NOTCH_FREQ_HZ = 50;      // Mains notch frequency (50 Hz Europe / 60 Hz US)
+const NOTCH_Q = 3.0;           // Notch filter Q factor
+const AVG_WINDOW = 4;          // Moving-average window length
+const STROKE_WEIGHT = 2;       // ECG trace line width (1, 2, or 3)
 ```
 
 ---
 
-## Projektstruktur
+## File Overview
 
-| Datei | Aufgabe |
+| File | Responsibility |
 | :--- | :--- |
-| `index.html` | Einstiegspunkt, lädt `p5.js`, `socket.io` und alle Projekt-Skripte |
-| `adc0_scope_demo.js` | Haupt-Sketch: Konfiguration, `setup()`, `draw()`, DC-Mittelung & Elektrodenkontakt-Auswertung |
-| `ui.js` | GUI-Buttons, HUD-Boxen, EKG-Millimeterpapier (`createEcgGrid`), Threshold-Linie & CSV/PNG-Export |
-| `filters.js` | `FilterChain`, Biquad-Filter (HP/TP/Notch), Moving Average & adaptiver R-Peak/BPM-Detektor |
-| `plotting.js` | Performantes Auto-Scale-Plotting über den nativen HTML5-Canvas-Kontext (`drawingContext`) |
-| `ring_buffer.js` | Speicherfester $\mathcal{O}(1)$-Ringpuffer mit Zero-Allocation-`forEach()` |
-| `adc_channel.js` | `AdcChannel` (Pub/Sub pro Kanal) & asynchrone `setupADC()`-Konfiguration |
-| `transport.js` | Socket.IO-WebSocket-Verbindung, 16-Bit Self-Tagged-Sample-Decoder & Zeitachsen-Rekonstruktion |
-| `ECG_Hardware_Handover_p5js.md` | Hardware-Dokumentation für Shield v4 & 3-Kanal-Einthoven-Shield |
+| [`index.html`](index.html) | Entry point loading `p5.js`, `socket.io`, and all project scripts (no `?v=...` query strings for p5.js Web Editor compatibility) |
+| [`adc0_scope_demo.js`](adc0_scope_demo.js) | Main sketch: configuration, `setup()`, `draw()`, D2/D3 contact toggle, DC averaging & electrode-contact evaluation |
+| [`ui.js`](ui.js) | DOM buttons, HUD boxes (including clickable contact toggle), pre-rendered ECG grid (`createEcgGrid`), threshold line & CSV/PNG export |
+| [`filters.js`](filters.js) | `FilterChain`, Biquad filters (HP/LP/Notch), moving average & adaptive R-peak/BPM detector |
+| [`plotting.js`](plotting.js) | High-performance 2-pass auto-scaling plot via the native HTML5 Canvas context (`drawingContext`) |
+| [`ring_buffer.js`](ring_buffer.js) | Fixed-size $\mathcal{O}(1)$ ring buffer with zero-allocation `forEach()` |
+| [`adc_channel.js`](adc_channel.js) | `AdcChannel` (per-channel pub/sub), `setupADC()` (supporting per-channel `{ pin, fa, avg }`), `digitalWrite()` & `setPinMode()` |
+| [`transport.js`](transport.js) | Socket.IO WebSocket client (`127.0.0.1:7000`), 16-bit self-tagged sample decoder & relative time-axis reconstruction |
 
 ---
 
-## Vorlesungsfolien (Reveal.js)
+## Lecture Slides (Reveal.js)
 
-Im Repository liegen vier direkt im Browser präsentierbare HTML-Foliensätze (Steuerung mit Pfeiltasten, Vollbild mit `F`, Übersicht mit `ESC`):
+Four standalone HTML slide decks (in German) are located in [`Documentation/`](../Documentation/) (navigate with arrow keys, `F` for fullscreen, `ESC` for overview):
 
-- [`vorlesung_folien.html`](vorlesung_folien.html) – Einführung: Arduino Uno Q, `UnoQ_Scope_for_p5js` & p5.js-EKG-Monitor
-- [`vorlesung_folien_fortgeschrittene.html`](vorlesung_folien_fortgeschrittene.html) – Technischer Deep-Dive: AMP-Architektur, Bit-Framing, Biquad-DSP & monotone Deques
-- [`vorlesung_folien_performance.html`](vorlesung_folien_performance.html) – Software-Performance: 20-Hz-Batching vs. 60 FPS, Dirty-Flag & Canvas 2D vs. WebGL/WebGPU
-- [`vorlesung_folien_plotting.html`](vorlesung_folien_plotting.html) – Daten-Handling, `RingBuffer`-Funktionsweise & 2-Pass-Graph-Plotting
+- [`vorlesung_folien.html`](../Documentation/vorlesung_folien.html) – Introduction: Arduino Uno Q, `UnoQ-Backend`, and p5.js ECG monitor
+- [`vorlesung_folien_fortgeschrittene.html`](../Documentation/vorlesung_folien_fortgeschrittene.html) – Deep Dive: AMP architecture, bit-framing, Biquad DSP & monotonic deques
+- [`vorlesung_folien_performance.html`](../Documentation/vorlesung_folien_performance.html) – Performance: 20 Hz batching vs. 60 FPS, dirty-flag rendering & Canvas 2D vs. WebGL/WebGPU
+- [`vorlesung_folien_plotting.html`](../Documentation/vorlesung_folien_plotting.html) – Data Handling: `RingBuffer` internals & 2-pass graph plotting

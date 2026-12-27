@@ -212,12 +212,15 @@ channel:
 None of that is fixed. `p5js/dac-adc-demo.js` is a starting point meant
 to be read and edited, not a finished product handed to you.
 
-Sampling itself, on the other hand, currently *is* fixed: **200 Hz per
-active channel** (4 channels active means 800 raw ADC reads/sec in total,
-not 200 total split across them) and a **fixed 14-bit ADC resolution**
-(raw values 0–16383). Both are compile-time constants in `sketch.ino`, not
-something you can change from the p5.js side at runtime — changing either
-means re-flashing the backend.
+Sampling runs on a **1000 Hz master tick** (`BASE_TICK_HZ = 1000`) with a
+**fixed 14-bit ADC resolution** (raw values 0–16383). Each active channel
+can be configured individually at runtime with its own internal sample rate
+`fa` (1–1000 Hz, snapped to an integer divisor of 1000 Hz) and MCU boxcar
+averaging factor `avg` (1–10000), yielding an effective output rate of
+`fa / avg` (e.g. `fa: 1000, avg: 5` → `200 Hz` oversampled ECG, or
+`fa: 200, avg: 40` → `5 Hz` DC contact sensing with exact 50 Hz notch
+rejection). Plain pin lists such as `channels: [0, 2, 3]` remain fully
+backward-compatible and default to `fa = 200 Hz`, `avg = 1`.
 
 Two calls in `setup()` configure the hardware once and never need to run
 again. `setupADC({ channels, bufferSize })` tells the backend which ADC
@@ -397,10 +400,13 @@ Two examples, one small, consistent API on the frontend so far:
 
 - `connectBackend()` — connects to the backend over Socket.IO; call once
   in `setup()`, before anything else.
-- `digitalWrite(pin, value)` / `digitalRead(pin)` — plain digital I/O,
-  one-shot RPC calls.
-- `setupADC({ channels, bufferSize })` — selects the active ADC channels
-  and returns `adc`, a map of `AdcChannel` objects.
+- `digitalWrite(pin, value)` / `digitalRead(pin)` / `setPinMode(pin, mode)` —
+  plain digital I/O, one-shot RPC calls (`mode`: `"input"` for high-Z,
+  `"output"`, or `"input_pullup"`).
+- `setupADC({ channels, bufferSize })` — selects up to 4 active ADC channels
+  (either plain pin indices `[0, 2, 3]` or per-channel config objects
+  `[{ pin: 0, fa: 1000, avg: 5 }, ...]`) and returns `adc`, a map of
+  `AdcChannel` objects.
 - `setupDAC(channel, { type, freqHz, amplitude })` / `dacOff(channel)` —
   configure or turn off a fixed DAC waveform.
 - `attachFilter(channel, chain)` — subscribes a channel to its incoming

@@ -1,44 +1,44 @@
 # UnoQ-p5js-DIY-ECG
 
-Vollständiges **DIY-ECG + PPG-Projekt** rund um den **Arduino Uno Q** (`3,3 V`), **KiCad-v9-Hardware** und ein browserbasiertes **p5.js-Frontend** für Echtzeit-EKG-Visualisierung, digitale Filterung, BPM-Erkennung und Elektrodenkontakt-Diagnose.
+A complete **DIY ECG + PPG system** built around the **Arduino Uno Q** (`3.3 V`), **KiCad v9 hardware**, and a browser-based **p5.js frontend** for real-time ECG visualization, digital filtering, heart-rate (BPM) detection, and switchable electrode-contact diagnostics.
 
 > [!CAUTION]
-> **Sicherheit / Verwendungszweck:** Dieses Projekt ist **kein Medizinprodukt** und dient ausschließlich Lehr-, Forschungs- und Prototyping-Zwecken. Den Arduino Uno Q bei Messungen am Menschen **immer über eine Batterie / Powerbank** (galvanisch vom Netz getrennt) betreiben – niemals gleichzeitig ohne USB-Isolator an einen netzbetriebenen PC anschließen.
+> **Safety / Intended Use:** This project is **not a medical device** and is intended strictly for educational, research, and prototyping purposes. When taking measurements on a human subject, **always power the Arduino Uno Q from a battery / power bank** (galvanically isolated from mains)—never connect it simultaneously to a mains-powered PC without a USB isolator.
 
 ---
 
-## Projektstruktur
+## Repository Structure
 
-| Ordner | Teilprojekt | Beschreibung |
+| Folder | Subproject | Description |
 | :--- | :--- | :--- |
-| **[`Hardware/`](Hardware/)** | KiCad v9 Hardware | Verstärker-Shield v4 ([`Amplifier/`](Hardware/Amplifier/)), 3-Kanal-Einthoven-Shield ([`Amplifier/3_Channel/`](Hardware/Amplifier/3_Channel/)) und umschaltbare Aktiv/Passiv-Elektroden ([`Electrode/`](Hardware/Electrode/)) inkl. JLCPCB-Gerber-ZIPs |
-| **[`UnoQ-Backend/`](UnoQ-Backend/)** | Arduino Uno Q App | MCU-Sketch ([`sketch/sketch.ino`](UnoQ-Backend/sketch/sketch.ino)) mit 1000-Hz-Basistakt, 14-Bit-ADC, pro Kanal einstellbarer Abtastrate (`fa`) & Boxcar-Averaging (`avg`) sowie Linux-Python-Relay ([`python/main.py`](UnoQ-Backend/python/main.py)) über Socket.IO (`127.0.0.1:7000`) – Details siehe [`UnoQ-Backend/README.md`](UnoQ-Backend/README.md) |
-| **[`p5js-Frontend/`](p5js-Frontend/)** | p5.js-EKG-Monitor | Echtzeit-EKG-Monitor mit Biquad-Filterkette (`HP`, `TP`, `50-Hz-Notch`, `Avg`, `Adaptiv`), R-Peak/BPM-Erkennung, DC-Elektrodenkontakt-Ampel (`A2`/`A3`) und PNG/CSV-Export – Details siehe [`p5js-Frontend/README.md`](p5js-Frontend/README.md) |
-| **[`Documentation/`](Documentation/)** | Lehrmaterial | Vier eigenständige Reveal.js-Vorlesungsfolien (direkt im Browser zu öffnen) |
-| **[`AGENTS.md`](AGENTS.md)** | System- & Agenten-Kontext | Gebündelte technische Dokumentation (Pinbelegungen, Kontaktwiderstands-Formeln, Protokoll, Performance-Regeln & TODOs) |
+| **[`Hardware/`](Hardware/)** | KiCad v9 Hardware | ECG Amplifier Shield v4 ([`Amplifier/`](Hardware/Amplifier/)), 3-Channel Einthoven Shield ([`Amplifier/3_Channel/`](Hardware/Amplifier/3_Channel/)), and switchable Active/Passive Electrodes ([`Electrode/`](Hardware/Electrode/)) including JLCPCB Gerber ZIPs |
+| **[`UnoQ-Backend/`](UnoQ-Backend/)** | Arduino Uno Q App | MCU sketch ([`sketch/sketch.ino`](UnoQ-Backend/sketch/sketch.ino)) with a `1000 Hz` master tick, 14-bit ADC, per-channel sample rate (`fa`) & boxcar averaging (`avg`), digital I/O (`digital_write` / `pin_mode` Hi-Z), plus the Linux Python Socket.IO relay ([`python/main.py`](UnoQ-Backend/python/main.py)) at `127.0.0.1:7000` — see [`UnoQ-Backend/README.md`](UnoQ-Backend/README.md) |
+| **[`p5js-Frontend/`](p5js-Frontend/)** | p5.js ECG Monitor | Real-time browser ECG monitor with Biquad filter chain (`HP`, `LP`, `50 Hz Notch`, `Avg`, `Adaptive`), R-peak/BPM detection, clickable DC electrode-contact toggle (`A2`/`A3` + `D2`/`D3`), and PNG/CSV export — see [`p5js-Frontend/README.md`](p5js-Frontend/README.md) |
+| **[`Documentation/`](Documentation/)** | Lecture Material | Four standalone Reveal.js slide decks (German, open directly in any browser) |
+| **[`AGENTS.md`](AGENTS.md)** | System Reference | Technical reference covering pinouts, contact-resistance equations, RPC/frame protocol, QRB2210 performance guidelines, and open TODOs |
 
 ---
 
-## Signal- & Datenfluss
+## Signal & Data Flow
 
 ```text
-Elektroden (PASSIV/AKTIV) → Verstärker-Shield (A0–A3)
-  → Uno Q MCU (STM32U585, 1000 Hz Basistakt, 14-Bit ADC, pro Kanal fa & avg, Bridge/RPC)
-  → Uno Q Linux-MPU (QRB2210, Python-Relay, Socket.IO @ 127.0.0.1:7000)
-  → Browser (p5.js-Frontend: Demux, Biquad-Filter, BPM, Kontakt-Diagnose, Canvas-Plot)
+Electrodes (PASSIVE/ACTIVE) → Amplifier Shield (A0–A3, D2/D3)
+  → Uno Q MCU (STM32U585, 1000 Hz master tick, 14-bit ADC, per-channel fa & avg, Bridge/RPC)
+  → Uno Q Linux MPU (QRB2210, Python relay, Socket.IO @ 127.0.0.1:7000)
+  → Browser (p5.js frontend: demux, Biquad filters, BPM, contact diagnostics, Canvas plot)
 ```
 
 ---
 
-## Schnellstart
+## Quick Start
 
-1. **Backend starten:** Den Ordner [`UnoQ-Backend/`](UnoQ-Backend/) als Arduino App in **Arduino App Lab** auf dem Uno Q starten (flasht `sketch/sketch.ino` und startet das Socket.IO-Relay auf `http://127.0.0.1:7000`).
-2. **Frontend öffnen:** [`p5js-Frontend/index.html`](p5js-Frontend/index.html) im Browser auf dem Uno Q öffnen (oder die Dateien in den p5.js Web Editor laden).
-3. **Vorlesungsfolien ansehen:** Die HTML-Dateien in [`Documentation/`](Documentation/) direkt im Browser öffnen (`F` für Vollbild, `ESC` für Übersicht).
+1. **Start the backend:** Copy or symlink [`UnoQ-Backend/`](UnoQ-Backend/) into your Arduino App Lab apps folder on the Uno Q and start it from **Arduino App Lab**. This compiles and flashes `sketch/sketch.ino` and starts the local Socket.IO relay at `http://127.0.0.1:7000`.
+2. **Open the frontend:** Open [`p5js-Frontend/index.html`](p5js-Frontend/index.html) in the browser on the Uno Q, or upload the scripts in `p5js-Frontend/` to the [p5.js Web Editor](https://editor.p5js.org/).
+3. **View the lecture slides:** Open the HTML files in [`Documentation/`](Documentation/) directly in a browser (`F` for fullscreen, `ESC` for overview).
 
 ---
 
-## Lizenzen
+## Licenses
 
-- **`UnoQ-Backend/`:** GPLv3 (siehe [`UnoQ-Backend/LICENSE`](UnoQ-Backend/LICENSE))
-- **`p5js-Frontend/`:** MIT (siehe [`UnoQ-Backend/README.md`](UnoQ-Backend/README.md#license))
+- **`UnoQ-Backend/`:** GPLv3 (see [`UnoQ-Backend/LICENSE`](UnoQ-Backend/LICENSE))
+- **`p5js-Frontend/`:** MIT (see [`UnoQ-Backend/README.md`](UnoQ-Backend/README.md#license))
