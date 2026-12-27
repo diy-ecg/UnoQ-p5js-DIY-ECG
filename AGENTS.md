@@ -19,7 +19,7 @@ Dieses Repository bündelt alle Teilprojekte des **DIY-ECG + PPG-Systems** rund 
 ### Signal- & Datenfluss
 ```
 Elektroden (PASSIV/AKTIV) → Verstärker-Shield (A0–A3)
-  → Uno Q MCU (STM32U585, 200 Hz, 14-Bit ADC, Bridge/RPC)
+  → Uno Q MCU (STM32U585, 1000 Hz Basistakt, 14-Bit ADC, pro Kanal fa & avg, Bridge/RPC)
   → Uno Q Linux-MPU (QRB2210, Python-Relay, Socket.IO @ 127.0.0.1:7000)
   → Browser (p5.js-Frontend: Demux, Biquad-Filter, BPM, Kontakt-Diagnose, Canvas-Plot)
 ```
@@ -163,19 +163,29 @@ const aVF = ll - 0.5 * (ra + la);
 Architekturprinzip: Das Backend ist eine kleine, stabile Arduino App, die **keine Signalverarbeitung** durchführt, sondern Rohsamples per Bridge/RPC von der MCU abholt und unverändert über Socket.IO an den Browser weiterreicht.
 
 ### 4.1 MCU-Sketch (`UnoQ-Backend/sketch/sketch.ino`)
-- **Sampling:** Zephyr `k_timer` mit fest **`200 Hz` pro aktivem Kanal** (`SAMPLE_INTERVAL_US = 5000`), max. `4` Kanäle (`MAX_CHANNELS = 4`), **14-Bit ADC** (`0..16383`), MCU-Ringpuffer `RING_SIZE = 800`, max. `80` Samples/Frame (`MAX_FRAME_SAMPLES`, passt in das 256-Byte-Bridge-Limit: `1 + 4 + 80×3 = 245 Bytes`).
-- **DAC (optionales Testsignal):** `A0`/`A1` (`DAC0`/`DAC1`, 12-Bit) können Sinus, Rechteck oder Dreieck ausgeben; jeder Pin ist entweder ADC-Eingang oder DAC-Ausgang (nie beides gleichzeitig).
-- **RPC-Schnittstelle (`Bridge.provide`):**
-  - `adc_set_channels(pin_mask)` → wählt aktive Pins `A0..A5` (max. 4 Bits; Tag `0..3` in aufsteigender Pin-Reihenfolge)
+- **Basistakt & Pro-Kanal-Sampling:** Zephyr `k_timer` + Semaphore (`k_sem`) mit festem **`BASE_TICK_HZ = 1000`** (`SAMPLE_INTERVAL_US = 1000` µs → `1000 Hz` maximale interne Abtastrate), max. `4` gleichzeitig aktive Kanäle (`MAX_CHANNELS = 4`), **14-Bit ADC** (`0..16383`), MCU-Ringpuffer `RING_SIZE = 800`, max. `80` Samples/Frame (`MAX_FRAME_SAMPLES`, passt in das 256-Byte-Bridge-Limit: `1 + 4 + 80×3 = 245 Bytes`).
+- **Individuelle Abtastrate (`fa`) & MCU-Averaging (`avg`) pro Kanal (`A0..A5`):**
+  - Jeder Pin `0..5` besitzt eine eigene interne Abtastrate **`fa`** (`1..1000 Hz`, gerundet auf ganzzahligen Teiler `sample_div = round(1000 / fa)`) und einen Boxcar-Mittelungsfaktor **`avg`** (`1..10000`, *Integrate & Dump* mit Rundung).
+  - Effektive Übertragungsrate auf der Bridge: **`outputRateHz = fa / avg`**.
+  - **Standardwerte (rückwärtskompatibel):** `fa = 200 Hz`, `avg = 1` (wenn ein Sketch nur `channels: [0, 2, 3]` übergibt).
+  - **Signaltheoretische Praxiswerte (Shield v4):**
+    - **`A0` (EKG):** `fa = 1000 Hz`, `avg = 5` → **`200 Hz`** Ausgabe (+7 dB Oversampling-SNR, Anti-Aliasing bis 500 Hz, nur −0,55 dB Dämpfung bei 40 Hz).
+    - **`A2`/`A3` (DC-Kontakt):** `fa = 200 Hz`, `avg = 40` → **`5 Hz`** Ausgabe (`200 ms` = exakt `10` volle 50-Hz-Perioden → exakte 50-Hz-Nullstelle; niedrige `fa` begrenzt zudem den ADC-Sample-&-Hold-Laststrom an `R_EL5/6 = 3,3 MΩ`).
+    - **Bridge-Entlastung:** Reduziert die Gesamtrate von `600 Samples/s` auf **`210 Samples/s`** (**−65 %**).
+- **DAC (optionales Testsignal):** `A0`/`A1` (`DAC0`/`DAC1`, 12-Bit) können Sinus, Rechteck oder Dreieck im 1000-Hz-Basistakt ausgeben; jeder Pin ist entweder ADC-Eingang oder DAC-Ausgang (nie beides gleichzeitig).
+- **RPC-Schnittstelle (`Bridge.provide`, ausschließlich `int`/`float`/`bool`-Parameter wegen Bridge-Marshaling):**
+  - `adc_set_channel_config(pin, fa_hz, avg)` → setzt `fa` und `avg` für Pin `0..5` und liefert das tatsächlich eingestellte `applied_fa_hz` zurück (`-1` bei ungültigem Pin)
+  - `adc_set_channels(pin_mask)` → wählt aktive Pins `A0..A5` (max. 4 Bits; Tag `0..3` in aufsteigender Pin-Reihenfolge) und setzt Ringpuffer sowie Kanal-Akkumulatoren zurück
   - `adc_set_reference(volts)` → interne Referenz (`2,5 / 2,05 / 1,8 / 1,5 V`)
   - `adc_get_frame()` → liefert MsgPack-Binary-Frame
   - `dac_set_waveform(channel, waveform_type, freq_hz, amplitude)` / `dac_off(channel)`
-- **Binäres Frame-Format (Little-Endian):**
+- **Binäres Frame-Format (Little-Endian, unverändert):**
   `[uint8 count][uint32 t0_ms][count × (uint16 tagged_value + uint8 dt_ms)]`
   mit `tagged_value = (channel_index << 14) | (adc_value & 0x3FFF)` (Bits 15–14 = Kanal-Tag `0..3`, Bits 13–0 = 14-Bit-ADC-Wert).
 
 ### 4.2 Linux-MPU-Relay (`UnoQ-Backend/python/main.py`)
 - Pollt `adc_get_frame()` alle **`50 ms`** (`POLL_INTERVAL_S = 0.05` → 20 Hz Batching) über `arduino_q_bridge_rpc.py` und sendet `adc_frame` / `adc_delta` per Socket.IO auf **`http://127.0.0.1:7000`**.
+- `configure_adc` akzeptiert rückwärtskompatibel sowohl reine Pin-Listen (`{"channels": [0, 2, 3]}`) als auch Pro-Kanal-Objekte (`{"channels": [{"pin": 0, "fa": 1000, "avg": 5}, ...]}`) und liefert neben `channels` auch `config` (`[{pin, fa, avg, outputRateHz}, ...]`) zurück.
 - **Wichtige CORS-Regel:** `WebUI(cors_origins="")` wird **bewusst** ohne `assets_dir_path` und mit leerem `cors_origins` instanziiert. Dadurch wird die äußere FastAPI-`CORSMiddleware` deaktiviert, sodass nur `fastapi_socketio` CORS-Header setzt (sonst entstehen doppelte `Access-Control-Allow-Origin`-Header, die der Browser im p5.js Web Editor ablehnt).
 
 ---
@@ -197,10 +207,13 @@ Klassische (nicht-modulare) p5.js-Skripte mit gemeinsamem Top-Level-Scope, gelad
 | `ui.js` | DOM-Buttons (`Lead I/II/III`, `BPM & Threshold`-Checkbox, `Pause`, `CSV`, `Screenshot`, 5 Filter-Buttons), HUD-Boxen, vorgerendertes EKG-Raster (`createEcgGrid`) und Export-Dateinamen (`Lead_<I|II|III>_<Filter>_<YYYYMMDD_HHMMSS>.png/.csv`) |
 
 ### 5.2 Aktuelle Konfiguration (Shield v4)
-- **Aktive Kanäle:** `channels: [0, 2, 3]` (`A0` = EKG gefiltert, `A2` = Kontakt Rechts `RE` DC, `A3` = Kontakt Links `LE` DC), `200 Hz`, `BUFFER_SIZE = 800` (4 s).
+- **Aktive Kanäle (über `setupADC` mit Pro-Kanal-`fa` & `avg`):**
+  - `A0` (EKG): `fa = 1000 Hz`, `avg = 5` → **`200 Hz`** Ausgabe, `BUFFER_SIZE = 800` (4 s).
+  - `A2` (Kontakt Rechts `RE`): `fa = 200 Hz`, `avg = 40` → **`5 Hz`** Ausgabe (`200 ms` MCU-Boxcar = 10 volle 50-Hz-Perioden).
+  - `A3` (Kontakt Links `LE`): `fa = 200 Hz`, `avg = 40` → **`5 Hz`** Ausgabe.
 - **Kalibrierung:** `ADC_MAX = 16383`, `V_REF_V = 3.3`, `VG_V = 1.65`, `ECG_GAIN = 210` → `min`/`max`/`dif` und CSV `value_mv` zeigen Körperspannung in `mV`.
 - **Standard-Filter beim Start:** `HP 1.0 Hz`, `TP 30 Hz`, `Notch 50 Hz (Q = 3.0)` aktiv; `Avg (4)` und `Adaptiv`-Glättung standardmäßig aus (BPM/Polarität/Threshold laufen trotzdem immer mit).
-- **Elektrodenkontakt (`A2`/`A3`):** `500 ms` DC-Mittelung (`100` Samples = 25 volle 50-Hz-Perioden, immer ganzzahliges Vielfaches von `20 ms`) → Widerstand in `kΩ` (`< 250 kΩ` bei sehr gutem Kontakt) + 4-Stufen-Ampel + DC-Spannung in `mV`.
+- **Elektrodenkontakt (`A2`/`A3`):** `200 ms` MCU-Mittelung (`avg = 40` @ `200 Hz`) + `2`-Sample-Glättung im Browser (`400 ms` = 20 volle 50-Hz-Perioden) → Widerstand in `kΩ` (`< 250 kΩ` bei sehr gutem Kontakt) + 4-Stufen-Ampel + DC-Spannung in `mV`.
 
 ### 5.3 Signalverarbeitungs-Richtlinien
 - **DC-Kontaktmittelung (`A2`/`A3`):** Immer über ein ganzzahliges Vielfaches von **`20 ms`** mitteln (z. B. `500 ms` oder `1000 ms`), damit sich 50-Hz-Restbrummen vollständig herausmittelt.
@@ -227,6 +240,6 @@ Vier eigenständige Reveal.js-Präsentationen (direkt im Browser zu öffnen):
 
 ## 7. Offene TODOs (Schicht-übergreifend)
 
-- [ ] Individuelle Sampling-Raten pro ADC-Kanal in `UnoQ-Backend/sketch/sketch.ino`, `UnoQ-Backend/python/main.py` und `p5js-Frontend/adc_channel.js` (z. B. `A0` @ `200 Hz`, `A1` PPG @ `100 Hz`, `A2`/`A3` Kontakt @ `1–2 Hz` zur Entlastung der 115,2-kBit-UART-Bridge und der QRB2210-CPU).
+- [x] Individuelle Sampling-Raten (`fa`) & MCU-Averaging (`avg`) pro ADC-Kanal in `UnoQ-Backend/sketch/sketch.ino`, `UnoQ-Backend/python/main.py` und `p5js-Frontend/adc_channel.js` (Basistakt `1000 Hz`: `A0` @ `1000 Hz / 5 = 200 Hz`, `A2`/`A3` Kontakt @ `200 Hz / 40 = 5 Hz` → −65 % Bridge-Last).
 - [ ] Optional: PPG-Kanal (`A1`) als zweiten Plot im Frontend ergänzen.
 - [ ] Optional: Software-Modus für das 3-Kanal-Einthoven-Shield (`A0=RA`, `A1=LA`, `A2=LL`, Berechnung Lead I/II/III + Goldberger).

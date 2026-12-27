@@ -10,7 +10,8 @@ The STM32 sketch exposes several methods via Bridge/RPC:
     that; it decodes the wire format unchanged, same as it did for the
     single-channel case. Demultiplexing by channel happens client-side, in
     the browser.
-  adc_set_channels(pin_mask) -> uint8_t confirmed_mask
+  adc_set_channels(pin_mask) -> int confirmed_mask
+  adc_set_channel_config(pin, fa_hz, avg) -> int applied_fa_hz
   adc_set_reference(volts) -> float applied_volts
   dac_set_waveform(channel, waveform_type, freq_hz, amplitude) -> bool
   dac_off(channel) -> bool
@@ -110,6 +111,11 @@ class ArduinoQRpcClient:
         mask = channels_to_mask(channel_indices)
         confirmed_mask = Bridge.call("adc_set_channels", mask)
         return mask_to_channels(int(confirmed_mask))
+
+    def set_channel_config(self, pin: int, fa_hz: int = 200, avg: int = 1) -> int:
+        """Configure per-pin internal sample rate (fa_hz, 1..1000) and boxcar averaging (avg >= 1).
+        Returns the effective applied fa_hz from the MCU (snapped to an integer divisor of 1000 Hz)."""
+        return int(Bridge.call("adc_set_channel_config", int(pin), int(fa_hz), int(avg)))
 
     def set_reference(self, volts: float) -> float:
         """Configure the (global, all-channels) ADC reference voltage."""

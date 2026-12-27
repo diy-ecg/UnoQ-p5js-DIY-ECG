@@ -5,10 +5,17 @@
 // (Multichannel_ADC_Sampling.md) for the full design rationale.
 //
 // RPC methods (Bridge.provide):
-//   adc_set_channels(pin_mask) -> uint8_t confirmed_mask
+//   adc_set_channels(pin_mask) -> int confirmed_mask
 //     pin_mask: bit i (0..5) set => Ai is an active ADC channel, up to 4
 //     bits may be set. Tag index 0..3 is assigned in ascending pin order
 //     (lowest set bit = tag index 0).
+//   adc_set_channel_config(pin, fa_hz, avg) -> int applied_fa_hz
+//     Per-channel internal ADC sample rate `fa_hz` (1..BASE_TICK_HZ, snapped
+//     to an integer divisor of BASE_TICK_HZ = 1000 Hz) and boxcar averaging
+//     factor `avg` (1..10000). Effective output rate = applied_fa_hz / avg.
+//     Example: pin=0, fa_hz=1000, avg=5 -> 200 Hz output (5x oversampled ECG);
+//              pin=2, fa_hz=200,  avg=40 -> 5 Hz output (10 full 50 Hz cycles).
+//     Returns applied_fa_hz (> 0), or -1 if pin is out of range (0..5).
 //   adc_set_reference(volts) -> float applied_volts
 //     Snaps to the nearest supported internal reference
 //     (2.5 / 2.05 / 1.8 / 1.5 V).
@@ -44,7 +51,12 @@
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
-const uint16_t SAMPLE_INTERVAL_US = 5000;  // 5 ms -> 200 Hz per channel (fixed for now)
+const uint16_t BASE_TICK_HZ       = 1000;  // 1000 Hz master tick (max internal fa)
+const uint16_t SAMPLE_INTERVAL_US = 1000000UL / BASE_TICK_HZ;  // 1000 us = 1 ms
+const uint16_t DEFAULT_FA_HZ      = 200;   // backward-compatible default per channel
+const uint16_t DEFAULT_AVG_COUNT  = 1;     // backward-compatible default (no averaging)
+const uint16_t MAX_AVG_COUNT      = 10000; // safe ceiling (10000 * 16383 << UINT32_MAX)
+const uint8_t  NUM_ADC_PINS       = 6;     // A0..A5
 const uint8_t  MAX_CHANNELS       = 4;     // hard ceiling: 2-bit channel tag (§2)
 const uint16_t RING_SIZE          = 800;   // worst case: 4 channels x 200 Hz x ~1s
 // Keeps a frame under the 256-byte Bridge limit: 1 (count) + 4 (t0) + 80*3 = 245 bytes.
@@ -53,7 +65,7 @@ const uint16_t RING_SIZE          = 800;   // worst case: 4 channels x 200 Hz x 
 const uint8_t  MAX_FRAME_SAMPLES  = 80;
 const uint8_t  NUM_DAC_CHANNELS   = 2;     // A0/A1 = DAC0/DAC1
 
-const uint8_t PIN_FOR_INDEX[6] = {A0, A1, A2, A3, A4, A5};
+const uint8_t PIN_FOR_INDEX[NUM_ADC_PINS] = {A0, A1, A2, A3, A4, A5};
 
 // ---------------------------------------------------------------------------
 // ADC channel configuration and ring buffer
@@ -62,6 +74,17 @@ const uint8_t PIN_FOR_INDEX[6] = {A0, A1, A2, A3, A4, A5};
 // adc_set_channels() -- e.g. to include A0 for an externally wired sensor.
 volatile uint8_t activeChannels[MAX_CHANNELS] = {2, 3, 4, 5};
 volatile uint8_t numActiveChannels            = 4;
+
+// Per-pin sampling & boxcar-averaging state (indexed by pin 0..5 for A0..A5).
+struct AdcChannelConfig {
+  uint16_t sample_div = BASE_TICK_HZ / DEFAULT_FA_HZ;  // ticks between analogRead() calls
+  uint16_t avg_count  = DEFAULT_AVG_COUNT;             // reads to average per emitted sample
+  uint16_t tick_acc   = 0;                             // ticks elapsed since last read
+  uint32_t sum        = 0;                             // accumulator for boxcar averaging
+  uint16_t sum_count  = 0;                             // reads accumulated so far
+};
+
+volatile AdcChannelConfig chCfg[NUM_ADC_PINS];
 
 struct Sample {
   uint16_t tagged_value;
@@ -74,12 +97,14 @@ volatile uint16_t last_sent  = 0;  // position after last sent sample
 volatile bool     overflowed = false;
 
 static struct k_timer sampleTimer;
+static struct k_sem   sampleSem;
 atomic_t timer_ticks = ATOMIC_INIT(0);
 uint32_t sample_time_us = 0;
 
 static void onSampleTimer(struct k_timer *timer_id) {
   (void)timer_id;
   atomic_inc(&timer_ticks);
+  k_sem_give(&sampleSem);
 }
 
 // ---------------------------------------------------------------------------
@@ -146,6 +171,7 @@ void readAllChannels(uint32_t t_ms);
 void pushSample(uint16_t tagged_value, uint32_t t_ms);
 MsgPack::bin_t<uint8_t> adc_get_frame();
 int adc_set_channels(int pinMask);
+int adc_set_channel_config(int pin, int fa_hz, int avg);
 float adc_set_reference(float volts);
 bool dac_set_waveform(int channel, int waveformType, float freq_hz, float amplitude);
 bool dac_off(int channel);
@@ -156,6 +182,7 @@ void setup() {
   Bridge.begin();
   Bridge.provide("adc_get_frame", adc_get_frame);
   Bridge.provide("adc_set_channels", adc_set_channels);
+  Bridge.provide("adc_set_channel_config", adc_set_channel_config);
   Bridge.provide("adc_set_reference", adc_set_reference);
   Bridge.provide("dac_set_waveform", dac_set_waveform);
   Bridge.provide("dac_off", dac_off);
@@ -166,8 +193,9 @@ void setup() {
   analogWriteResolution(12);  // matches the DAC's true hardware resolution 1:1,
                               // so raw codes 0..4095 map through with no rescaling
 
-  // Periodic 200 Hz tick using Zephyr kernel timer (shared by ADC reads and
-  // DAC waveform stepping).
+  // Periodic BASE_TICK_HZ (1000 Hz) master tick using Zephyr kernel timer +
+  // semaphore (shared by per-channel ADC reads and DAC waveform stepping).
+  k_sem_init(&sampleSem, 0, 1);
   k_timer_init(&sampleTimer, onSampleTimer, nullptr);
   k_timer_start(&sampleTimer,
                 K_USEC(SAMPLE_INTERVAL_US),
@@ -176,32 +204,56 @@ void setup() {
 }
 
 void loop() {
+  k_sem_take(&sampleSem, K_MSEC(5));
   uint32_t pending_samples = atomic_set(&timer_ticks, 0);
-  if (pending_samples == 0) {
-    k_sleep(K_USEC(500));
-  } else {
-    while (pending_samples > 0) {
-      sample_time_us += SAMPLE_INTERVAL_US;
-      uint32_t t_ms = sample_time_us / 1000;
+  while (pending_samples > 0) {
+    sample_time_us += SAMPLE_INTERVAL_US;
+    uint32_t t_ms = sample_time_us / 1000;
 
-      readAllChannels(t_ms);
-      for (uint8_t ch = 0; ch < NUM_DAC_CHANNELS; ch++) stepDac(ch);
+    readAllChannels(t_ms);
+    for (uint8_t ch = 0; ch < NUM_DAC_CHANNELS; ch++) stepDac(ch);
 
-      pending_samples--;
-    }
+    pending_samples--;
   }
   // Bridge background thread handles RPC requests.
 }
 
-// Reads every currently active channel once, tagging each sample with its
-// position (0..numActiveChannels-1) in the active list -- NOT a fixed
-// pin-to-tag mapping, see concept doc §3.
+// Steps every active channel according to its individual sample_div (fa) and
+// avg_count (boxcar averaging). Emits one 14-bit self-tagged sample per
+// avg_count reads, tagged with its position (0..numActiveChannels-1) in the
+// active list -- NOT a fixed pin-to-tag mapping, see concept doc §3.
 void readAllChannels(uint32_t t_ms) {
   uint8_t n = numActiveChannels;
   for (uint8_t i = 0; i < n; i++) {
-    uint16_t raw = analogRead(PIN_FOR_INDEX[activeChannels[i]]);
-    uint16_t tagged = static_cast<uint16_t>((i << 14) | (raw & 0x3FFF));
-    pushSample(tagged, t_ms);
+    uint8_t pinIdx = activeChannels[i];
+    volatile AdcChannelConfig &cfg = chCfg[pinIdx];
+
+    uint16_t nextTick = cfg.tick_acc + 1;
+    if (nextTick < cfg.sample_div) {
+      cfg.tick_acc = nextTick;
+      continue;
+    }
+    cfg.tick_acc = 0;
+
+    uint16_t raw = analogRead(PIN_FOR_INDEX[pinIdx]) & 0x3FFF;
+    uint16_t avgN = cfg.avg_count;
+    if (avgN <= 1) {
+      uint16_t tagged = static_cast<uint16_t>((i << 14) | raw);
+      pushSample(tagged, t_ms);
+    } else {
+      uint32_t nextSum   = cfg.sum + raw;
+      uint16_t nextCount = cfg.sum_count + 1;
+      if (nextCount >= avgN) {
+        uint16_t avgVal = static_cast<uint16_t>((nextSum + (avgN / 2)) / avgN);
+        cfg.sum       = 0;
+        cfg.sum_count = 0;
+        uint16_t tagged = static_cast<uint16_t>((i << 14) | (avgVal & 0x3FFF));
+        pushSample(tagged, t_ms);
+      } else {
+        cfg.sum       = nextSum;
+        cfg.sum_count = nextCount;
+      }
+    }
   }
 }
 
@@ -294,7 +346,13 @@ int adc_set_channels(int pinMask) {
   }
 
   noInterrupts();
-  for (uint8_t i = 0; i < n; i++) activeChannels[i] = newChannels[i];
+  for (uint8_t i = 0; i < n; i++) {
+    uint8_t pinIdx = newChannels[i];
+    activeChannels[i]        = pinIdx;
+    chCfg[pinIdx].tick_acc   = 0;
+    chCfg[pinIdx].sum        = 0;
+    chCfg[pinIdx].sum_count  = 0;
+  }
   numActiveChannels = n;
   head = 0;
   last_sent = 0;
@@ -304,6 +362,33 @@ int adc_set_channels(int pinMask) {
   int confirmedMask = 0;
   for (uint8_t i = 0; i < n; i++) confirmedMask |= (1 << activeChannels[i]);
   return confirmedMask;
+}
+
+// Configures internal ADC sample rate `fa_hz` (1..BASE_TICK_HZ, snapped to an
+// integer divisor of BASE_TICK_HZ) and boxcar averaging factor `avg` (1..MAX_AVG_COUNT)
+// for a single pin (0..5 for A0..A5). Returns the effective applied fa_hz, or -1
+// if pin is out of range.
+int adc_set_channel_config(int pin, int fa_hz, int avg) {
+  if (pin < 0 || pin >= NUM_ADC_PINS) return -1;
+
+  if (fa_hz < 1) fa_hz = 1;
+  if (fa_hz > BASE_TICK_HZ) fa_hz = BASE_TICK_HZ;
+  uint16_t div = static_cast<uint16_t>((BASE_TICK_HZ + (fa_hz / 2)) / fa_hz);
+  if (div < 1) div = 1;
+  if (div > BASE_TICK_HZ) div = BASE_TICK_HZ;
+
+  if (avg < 1) avg = 1;
+  if (avg > MAX_AVG_COUNT) avg = MAX_AVG_COUNT;
+
+  noInterrupts();
+  chCfg[pin].sample_div = div;
+  chCfg[pin].avg_count  = static_cast<uint16_t>(avg);
+  chCfg[pin].tick_acc   = 0;
+  chCfg[pin].sum        = 0;
+  chCfg[pin].sum_count  = 0;
+  interrupts();
+
+  return static_cast<int>(BASE_TICK_HZ / div);
 }
 
 // Global (all-channels) ADC reference voltage. Snaps to the nearest

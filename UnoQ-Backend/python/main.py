@@ -217,17 +217,46 @@ class AdcWebServer:
         return payload or {"status": self.status}
 
     def _handle_configure_adc(self, _sid, payload):
-        """payload: {"channels": [0..5, ...]} -- pin indices for A0..A5."""
-        channels = payload.get("channels", [])
+        """payload: {"channels": [0, 2, 3]} or
+        {"channels": [{"pin": 0, "fa": 1000, "avg": 5}, ...]} -- pin indices for A0..A5."""
+        raw_channels = payload.get("channels", [])
         if self.client is None:
             return {"error": "not connected"}
+
+        # Normalize both legacy integer list [0, 2, 3] and per-channel dicts
+        # [{"pin": 0, "fa": 1000, "avg": 5}, ...] into pin -> (fa, avg).
+        requested: dict[int, tuple[int, int]] = {}
+        for entry in raw_channels:
+            if isinstance(entry, dict):
+                pin = int(entry.get("pin", -1))
+                fa = max(1, int(round(entry.get("fa", 200))))
+                avg = max(1, int(round(entry.get("avg", 1))))
+            else:
+                pin = int(entry)
+                fa = 200
+                avg = 1
+            if 0 <= pin <= 5:
+                requested[pin] = (fa, avg)
+
         try:
-            confirmed = self.client.set_channels(channels)
+            applied_by_pin: dict[int, dict[str, Any]] = {}
+            for pin in sorted(requested):
+                fa, avg = requested[pin]
+                applied_fa = self.client.set_channel_config(pin, fa, avg)
+                applied_by_pin[pin] = {
+                    "pin": pin,
+                    "fa": applied_fa,
+                    "avg": avg,
+                    "outputRateHz": applied_fa / avg if applied_fa > 0 else 0.0,
+                }
+            confirmed = self.client.set_channels(sorted(requested))
         except Exception as exc:
             log.info("stage=configure_adc error=%s", exc)
             return {"error": str(exc)}
-        log.info("stage=configure_adc channels=%s", confirmed)
-        return {"channels": confirmed}
+
+        config_list = [applied_by_pin[p] for p in confirmed if p in applied_by_pin]
+        log.info("stage=configure_adc channels=%s config=%s", confirmed, config_list)
+        return {"channels": confirmed, "config": config_list}
 
     def _handle_configure_dac(self, _sid, payload):
         """payload: {"channel": 0|1, "type": "sine"/"square"/"triangle"/"off",

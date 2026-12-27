@@ -24,9 +24,12 @@ let activeAdcChannels = {};
 let activeAdcChannelOrder = [];
 
 class AdcChannel {
-  constructor(id, bufferSize) {
+  constructor(id, bufferSize, config = null) {
     this.id = id;
     this.buffer = new RingBuffer(bufferSize);
+    this.fa = config ? config.fa : 200;
+    this.avg = config ? config.avg : 1;
+    this.outputRateHz = config ? config.outputRateHz : this.fa / this.avg;
     this.listeners = [];
   }
 
@@ -43,22 +46,46 @@ class AdcChannel {
 
 /**
  * One-time ADC configuration, normally called once from setup().
- * options.channels: pin indices 0..5 for A0..A5, up to 4 of them.
- * options.bufferSize: ring buffer size per channel, in samples.
+ * options.channels: up to 4 entries, each either a pin index (0..5 for A0..A5,
+ *   using defaults fa=200 Hz, avg=1) or a config object
+ *   { pin, fa, avg, bufferSize? } where `fa` is the internal MCU sample rate
+ *   (1..1000 Hz, snapped to an integer divisor of the 1000 Hz master tick) and
+ *   `avg` is the MCU boxcar-averaging factor (outputRateHz = fa / avg).
+ * options.bufferSize: default ring buffer size per channel, in samples.
  * Returns a promise resolving to { pinIndex: AdcChannel, ... }.
  */
 function setupADC({ channels, bufferSize }) {
+  const perPinBufferSize = {};
+  const payloadChannels = channels.map((entry) => {
+    if (typeof entry === "object" && entry !== null) {
+      if (entry.bufferSize) perPinBufferSize[entry.pin] = entry.bufferSize;
+      return {
+        pin: entry.pin,
+        fa: entry.fa !== undefined ? entry.fa : 200,
+        avg: entry.avg !== undefined ? entry.avg : 1,
+      };
+    }
+    return entry;
+  });
+
   return new Promise((resolve, reject) => {
-    socket.emit("configure_adc", { channels });
+    socket.emit("configure_adc", { channels: payloadChannels });
     socket.once("configure_adc_response", (result) => {
       if (!result || result.error) {
         reject(new Error((result && result.error) || "configure_adc failed"));
         return;
       }
+      const configByPin = {};
+      if (Array.isArray(result.config)) {
+        result.config.forEach((cfg) => {
+          configByPin[cfg.pin] = cfg;
+        });
+      }
       activeAdcChannels = {};
       activeAdcChannelOrder = [];
       result.channels.forEach((pinIndex) => {
-        const channel = new AdcChannel(pinIndex, bufferSize);
+        const size = perPinBufferSize[pinIndex] || bufferSize;
+        const channel = new AdcChannel(pinIndex, size, configByPin[pinIndex] || null);
         activeAdcChannels[pinIndex] = channel;
         activeAdcChannelOrder.push(channel);
       });

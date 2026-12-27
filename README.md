@@ -12,7 +12,7 @@ Vollständiges **DIY-ECG + PPG-Projekt** rund um den **Arduino Uno Q** (`3,3 V`)
 | Ordner | Teilprojekt | Beschreibung |
 | :--- | :--- | :--- |
 | **[`Hardware/`](Hardware/)** | KiCad v9 Hardware | Verstärker-Shield v4 ([`Amplifier/`](Hardware/Amplifier/)), 3-Kanal-Einthoven-Shield ([`Amplifier/3_Channel/`](Hardware/Amplifier/3_Channel/)) und umschaltbare Aktiv/Passiv-Elektroden ([`Electrode/`](Hardware/Electrode/)) inkl. JLCPCB-Gerber-ZIPs |
-| **[`UnoQ-Backend/`](UnoQ-Backend/)** | Arduino Uno Q App | MCU-Sketch ([`sketch/sketch.ino`](UnoQ-Backend/sketch/sketch.ino)) für 200-Hz-/14-Bit-ADC-Sampling & Bridge/RPC sowie Linux-Python-Relay ([`python/main.py`](UnoQ-Backend/python/main.py)) über Socket.IO (`127.0.0.1:7000`) – Details siehe [`UnoQ-Backend/README.md`](UnoQ-Backend/README.md) |
+| **[`UnoQ-Backend/`](UnoQ-Backend/)** | Arduino Uno Q App | MCU-Sketch ([`sketch/sketch.ino`](UnoQ-Backend/sketch/sketch.ino)) mit 1000-Hz-Basistakt, 14-Bit-ADC, pro Kanal einstellbarer Abtastrate (`fa`) & Boxcar-Averaging (`avg`) sowie Linux-Python-Relay ([`python/main.py`](UnoQ-Backend/python/main.py)) über Socket.IO (`127.0.0.1:7000`) – Details siehe [`UnoQ-Backend/README.md`](UnoQ-Backend/README.md) |
 | **[`p5js-Frontend/`](p5js-Frontend/)** | p5.js-EKG-Monitor | Echtzeit-EKG-Monitor mit Biquad-Filterkette (`HP`, `TP`, `50-Hz-Notch`, `Avg`, `Adaptiv`), R-Peak/BPM-Erkennung, DC-Elektrodenkontakt-Ampel (`A2`/`A3`) und PNG/CSV-Export – Details siehe [`p5js-Frontend/README.md`](p5js-Frontend/README.md) |
 | **[`Documentation/`](Documentation/)** | Lehrmaterial | Vier eigenständige Reveal.js-Vorlesungsfolien (direkt im Browser zu öffnen) |
 | **[`AGENTS.md`](AGENTS.md)** | System- & Agenten-Kontext | Gebündelte technische Dokumentation (Pinbelegungen, Kontaktwiderstands-Formeln, Protokoll, Performance-Regeln & TODOs) |
@@ -23,7 +23,7 @@ Vollständiges **DIY-ECG + PPG-Projekt** rund um den **Arduino Uno Q** (`3,3 V`)
 
 ```text
 Elektroden (PASSIV/AKTIV) → Verstärker-Shield (A0–A3)
-  → Uno Q MCU (STM32U585, 200 Hz, 14-Bit ADC, Bridge/RPC)
+  → Uno Q MCU (STM32U585, 1000 Hz Basistakt, 14-Bit ADC, pro Kanal fa & avg, Bridge/RPC)
   → Uno Q Linux-MPU (QRB2210, Python-Relay, Socket.IO @ 127.0.0.1:7000)
   → Browser (p5.js-Frontend: Demux, Biquad-Filter, BPM, Kontakt-Diagnose, Canvas-Plot)
 ```

@@ -3,13 +3,19 @@
 // ---------------------------------------------------------------------
 // Konfiguration (alle Parameter zentral an einer Stelle änderbar)
 // ---------------------------------------------------------------------
-const ADC_RATE_HZ = 200;
+const ECG_FA_HZ = 1000; // Interne MCU-Abtastrate für A0 (EKG), Basistakt = 1000 Hz
+const ECG_AVG = 5; // 5-fach Oversampling -> 1000 / 5 = 200 Hz Übertragungsrate
+const ADC_RATE_HZ = ECG_FA_HZ / ECG_AVG; // Effektive EKG-Rate im Browser (200 Hz)
+
+const CONTACT_FA_HZ = 200; // Interne MCU-Abtastrate für A2/A3 (niedriger S&H-Strom bei 3,3 MΩ)
+const CONTACT_AVG = 40; // 40 Samples @ 200 Hz = 200 ms (10 volle 50-Hz-Perioden) -> 5 Hz Übertragungsrate
+const CONTACT_AVG_SAMPLES = 2; // Zusätzliche Glättung im Browser: 2 × 200 ms = 400 ms (20 volle 50-Hz-Perioden)
+
 const ADC_MAX = 16383; // 14-Bit ADC (0..16383)
 const V_REF_V = 3.3; // Betriebsspannung Arduino Uno Q in Volt
 const V_REF_MV = V_REF_V * 1000; // 3300 mV
 const VG_V = V_REF_V / 2; // Virtual Ground = 1.65 V
 const ECG_GAIN = 210; // Verstärkungsfaktor des analogen EKG-Verstärkers (für mV am Körper)
-const CONTACT_AVG_SAMPLES = 100; // 100 Samples @ 200 Hz = 500 ms (Vielfaches von 20 ms gegen 50-Hz-Brummen)
 const BUFFER_SIZE = 800; // 4 Sekunden Sichtfenster bei 200 Hz
 
 const HP_FREQ_HZ = 1.0; // Grenzfrequenz des Hochpassfilters in Hz (z.B. 0.5–1.0 für EKG, 2.0 gegen Drift)
@@ -55,8 +61,16 @@ async function setup() {
   gridGfx = createEcgGrid(width, height);
   setupUi();
 
-  // 3 Kanäle: A0 (EKG), A2 (Kontakt Rechts RE), A3 (Kontakt Links LE)
-  adc = await setupADC({ channels: [0, 2, 3], bufferSize: BUFFER_SIZE });
+  // 3 Kanäle mit individueller Abtastrate & MCU-Averaging:
+  // A0 (EKG): 1000 Hz / 5 = 200 Hz; A2/A3 (Kontakt RE/LE): 200 Hz / 40 = 5 Hz
+  adc = await setupADC({
+    channels: [
+      { pin: 0, fa: ECG_FA_HZ, avg: ECG_AVG },
+      { pin: 2, fa: CONTACT_FA_HZ, avg: CONTACT_AVG },
+      { pin: 3, fa: CONTACT_FA_HZ, avg: CONTACT_AVG },
+    ],
+    bufferSize: BUFFER_SIZE,
+  });
 
   hpStage = makeHighpass(HP_FREQ_HZ, ADC_RATE_HZ);
   lpStage = makeLowpass(LP_FREQ_HZ, ADC_RATE_HZ);
@@ -82,7 +96,8 @@ async function setup() {
   // A0 mit EKG-Filterkette
   attachFilter(adc[0], filterChain);
 
-  // A2 (RE) und A3 (LE): ungefilterte DC-Mittelung über 500 ms für Elektrodenwiderstand
+  // A2 (RE) und A3 (LE): bereits auf der MCU über 200 ms (10×50 Hz) gemittelt (5 Hz),
+  // hier zusätzlich über 2 Werte (400 ms) geglättet für ruhige Widerstandsanzeige
   dcAvgA2 = makeDcAverager(CONTACT_AVG_SAMPLES);
   dcAvgA3 = makeDcAverager(CONTACT_AVG_SAMPLES);
   adc[2].onData((samples) => {

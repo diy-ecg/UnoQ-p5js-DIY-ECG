@@ -33,11 +33,11 @@ Browser-basierter Echtzeit-EKG-Monitor in **p5.js** als Frontend für das **[Uno
 
 ## Hardware-Belegung (Shield v4)
 
-| Arduino Uno Q Pin | Signal | Verwendung im Sketch |
-| :---: | :--- | :--- |
-| **`A0`** | EKG (`Out`) | Gefilterter EKG-Graph, BPM-Erkennung, `min`/`max`/`dif` in mV |
-| **`A2`** | Kontakt Rechts (`RE`) | Ungefilterte 500-ms-DC-Mittelung $\rightarrow$ Widerstand (`kΩ`) & Ampel |
-| **`A3`** | Kontakt Links (`LE`) | Ungefilterte 500-ms-DC-Mittelung $\rightarrow$ Widerstand (`kΩ`) & Ampel |
+| Arduino Uno Q Pin | Signal | MCU-Konfiguration (`fa` / `avg`) | Verwendung im Sketch |
+| :---: | :--- | :---: | :--- |
+| **`A0`** | EKG (`Out`) | `1000 Hz / 5` → **`200 Hz`** | Gefilterter EKG-Graph, BPM-Erkennung, `min`/`max`/`dif` in mV |
+| **`A2`** | Kontakt Rechts (`RE`) | `200 Hz / 40` → **`5 Hz`** | `200 ms` MCU-Mittelung + `2`-Sample-Glättung (`400 ms`) $\rightarrow$ Widerstand (`kΩ`) & Ampel |
+| **`A3`** | Kontakt Links (`LE`) | `200 Hz / 40` → **`5 Hz`** | `200 ms` MCU-Mittelung + `2`-Sample-Glättung (`400 ms`) $\rightarrow$ Widerstand (`kΩ`) & Ampel |
 
 Alle Schaltungsdetails, Formeln und Grenzwerte sind in [ECG_Hardware_Handover_p5js.md](ECG_Hardware_Handover_p5js.md) dokumentiert.
 
@@ -50,14 +50,19 @@ Alle Schaltungsdetails, Formeln und Grenzwerte sind in [ECG_Hardware_Handover_p5
 3. **Parameter anpassen:** Alle wichtigen Einstellungen liegen zentral am Anfang von [`adc0_scope_demo.js`](adc0_scope_demo.js):
 
 ```javascript
-const ADC_RATE_HZ = 200;
-const ECG_GAIN = 210;      // Verstärkungsfaktor des analogen EKG-Verstärkers
-const HP_FREQ_HZ = 1.0;    // Hochpass-Grenzfrequenz in Hz
-const LP_FREQ_HZ = 30;     // Tiefpass-Grenzfrequenz in Hz
-const NOTCH_FREQ_HZ = 50;  // 50 Hz (Europa) / 60 Hz (USA)
-const NOTCH_Q = 3.0;       // Güte des Notch-Filters
-const AVG_WINDOW = 4;      // Fensterbreite für Moving Average
-const STROKE_WEIGHT = 2;   // Strichstärke der EKG-Linie (1, 2 oder 3)
+const ECG_FA_HZ = 1000;      // Interne MCU-Abtastrate für A0 (Basistakt = 1000 Hz)
+const ECG_AVG = 5;           // 5-fach Oversampling -> 200 Hz Übertragungsrate
+const ADC_RATE_HZ = ECG_FA_HZ / ECG_AVG;
+const CONTACT_FA_HZ = 200;   // Interne MCU-Abtastrate für A2/A3
+const CONTACT_AVG = 40;      // 40 Samples @ 200 Hz = 200 ms (10×50 Hz) -> 5 Hz Ausgabe
+const CONTACT_AVG_SAMPLES = 2; // Zusätzliche Glättung im Browser (400 ms)
+const ECG_GAIN = 210;        // Verstärkungsfaktor des analogen EKG-Verstärkers
+const HP_FREQ_HZ = 1.0;      // Hochpass-Grenzfrequenz in Hz
+const LP_FREQ_HZ = 30;       // Tiefpass-Grenzfrequenz in Hz
+const NOTCH_FREQ_HZ = 50;    // 50 Hz (Europa) / 60 Hz (USA)
+const NOTCH_Q = 3.0;         // Güte des Notch-Filters
+const AVG_WINDOW = 4;        // Fensterbreite für Moving Average
+const STROKE_WEIGHT = 2;     // Strichstärke der EKG-Linie (1, 2 oder 3)
 ```
 
 ---
