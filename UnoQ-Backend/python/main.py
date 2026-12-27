@@ -71,6 +71,7 @@ class AdcWebServer:
         self.ui.on_message("dac_off", self._wrap(self._handle_dac_off))
         self.ui.on_message("digital_write", self._wrap(self._handle_digital_write))
         self.ui.on_message("digital_read", self._wrap(self._handle_digital_read))
+        self.ui.on_message("pin_mode", self._wrap(self._handle_pin_mode))
 
         self.stream = RawRingBuffer(length=STREAM_LENGTH)
         self.client: ArduinoQRpcClient | None = None
@@ -307,6 +308,17 @@ class AdcWebServer:
             log.info("stage=digital_read error=%s", exc)
             return {"error": str(exc)}
         return {"value": value}
+
+    def _handle_pin_mode(self, _sid, payload):
+        """payload: {"pin": int, "mode": "input"|"output"|"input_pullup"}."""
+        if self.client is None:
+            return {"error": "not connected"}
+        try:
+            ok = self.client.set_pin_mode(payload.get("pin", 0), payload.get("mode", "input"))
+        except Exception as exc:
+            log.info("stage=pin_mode error=%s", exc)
+            return {"error": str(exc)}
+        return {"ok": ok}
 
     def _build_delta_payload(
         self, samples: list[float], timestamps: list[float]

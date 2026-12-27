@@ -17,6 +17,7 @@ The STM32 sketch exposes several methods via Bridge/RPC:
   dac_off(channel) -> bool
   digital_write(pin, value) -> bool
   digital_read(pin) -> int (0 or 1)
+  pin_mode(pin, mode) -> bool (0=INPUT/Hi-Z, 1=OUTPUT, 2=INPUT_PULLUP)
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ else:
 MAX_SAMPLES = 80
 
 WAVEFORM_CODES = {"off": 0, "sine": 1, "square": 2, "triangle": 3}
+PIN_MODE_CODES = {"input": 0, "output": 1, "input_pullup": 2}
 
 
 def parse_frame(resp: object) -> tuple[list[int], list[int]]:
@@ -136,6 +138,12 @@ class ArduinoQRpcClient:
 
     def digital_read(self, pin: int) -> bool:
         return bool(Bridge.call("digital_read", int(pin)))
+
+    def set_pin_mode(self, pin: int, mode: str) -> bool:
+        code = PIN_MODE_CODES.get(str(mode).lower())
+        if code is None:
+            raise ValueError(f"unknown pin mode {mode!r}, expected one of {list(PIN_MODE_CODES)}")
+        return bool(Bridge.call("pin_mode", int(pin), code))
 
     def close(self) -> None:
         """Provided for API symmetry with SerialPort; nothing to close here."""

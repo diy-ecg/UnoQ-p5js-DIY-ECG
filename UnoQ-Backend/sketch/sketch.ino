@@ -177,6 +177,7 @@ bool dac_set_waveform(int channel, int waveformType, float freq_hz, float amplit
 bool dac_off(int channel);
 bool digital_write(int pin, int value);
 int digital_read(int pin);
+bool pin_mode(int pin, int mode);
 
 void setup() {
   Bridge.begin();
@@ -188,6 +189,7 @@ void setup() {
   Bridge.provide("dac_off", dac_off);
   Bridge.provide("digital_write", digital_write);
   Bridge.provide("digital_read", digital_read);
+  Bridge.provide("pin_mode", pin_mode);
 
   analogReadResolution(14);   // fixed 14-bit ADC, see concept doc §4
   analogWriteResolution(12);  // matches the DAC's true hardware resolution 1:1,
@@ -459,4 +461,21 @@ int digital_read(int pin) {
   if (pin < 0) return -1;
   pinMode(pin, INPUT_PULLUP);
   return digitalRead(pin);
+}
+
+// Explicit pinMode control: 0 = INPUT (high-Z, no pull-up/down),
+// 1 = OUTPUT, 2 = INPUT_PULLUP. Useful e.g. to disconnect D2/D3 pull-downs
+// on the ECG Amplifier Shield by switching them to high-Z INPUT.
+bool pin_mode(int pin, int mode) {
+  if (pin < 0) return false;
+  if (mode == 0) {
+    pinMode(pin, INPUT);
+  } else if (mode == 1) {
+    pinMode(pin, OUTPUT);
+  } else if (mode == 2) {
+    pinMode(pin, INPUT_PULLUP);
+  } else {
+    return false;
+  }
+  return true;
 }

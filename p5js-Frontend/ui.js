@@ -14,6 +14,10 @@ let btnExportCsv;
 let btnScreenshot;
 let filterToggleButtons = [];
 
+// Klickbare Elektrodenkontakt-HUD-Box (Schalter für D2/D3: GND <-> Hi-Z)
+const CONTACT_BOX = { x: 605, y: 6, w: 290, h: 52 };
+let isHoveringContactBox = false;
+
 function setupUi() {
   setupControlButtons();
   setupTopControls();
@@ -134,29 +138,79 @@ function drawStatusHud(range) {
     text(`min:--  max:--  dif:-- mV`, 16, 44);
   }
 
-  // 2. Elektrodenkontakt-Box (RE auf A2, LE auf A3) oben Mitte-Rechts
-  fill(255, 255, 255, 230);
-  rect(605, 6, 290, 52, 4);
+  // 2. Elektrodenkontakt-Box (RE auf A2, LE auf A3) als klickbarer Toggle-Button
+  if (contactCheckEnabled) {
+    stroke(isHoveringContactBox ? color(37, 99, 235) : color(148, 163, 184));
+    strokeWeight(1.5);
+    fill(255, 255, 255, 235);
+    rect(CONTACT_BOX.x, CONTACT_BOX.y, CONTACT_BOX.w, CONTACT_BOX.h, 4);
+    noStroke();
 
-  const rawA2 = dcAvgA2 ? dcAvgA2.meanRaw() : null;
-  const rawA3 = dcAvgA3 ? dcAvgA3.meanRaw() : null;
+    const rawA2 = dcAvgA2 ? dcAvgA2.meanRaw() : null;
+    const rawA3 = dcAvgA3 ? dcAvgA3.meanRaw() : null;
 
-  textSize(12);
-  textStyle(BOLD);
-  if (rawA2 !== null && rawA3 !== null) {
-    const uA2 = (rawA2 / ADC_MAX) * V_REF_V;
-    const uA3 = (rawA3 / ADC_MAX) * V_REF_V;
-    const contact = evaluateElectrodeContact(uA2, uA3, VG_V);
+    textSize(12);
+    textStyle(BOLD);
+    if (rawA2 !== null && rawA3 !== null) {
+      const uA2 = (rawA2 / ADC_MAX) * V_REF_V;
+      const uA3 = (rawA3 / ADC_MAX) * V_REF_V;
+      const contact = evaluateElectrodeContact(uA2, uA3, VG_V);
 
-    drawContactRow(615, 24, "RE", contact.right, uA2 * 1000);
-    drawContactRow(615, 44, "LE", contact.left, uA3 * 1000);
+      drawContactRow(CONTACT_BOX.x + 10, 24, "RE", contact.right, uA2 * 1000);
+      drawContactRow(CONTACT_BOX.x + 10, 44, "LE", contact.left, uA3 * 1000);
+    } else {
+      fill(110);
+      text("● RE (A2): -- kΩ", CONTACT_BOX.x + 10, 24);
+      text("● LE (A3): -- kΩ", CONTACT_BOX.x + 10, 44);
+    }
   } else {
-    fill(110);
-    text("● RE (A2): -- kΩ", 615, 24);
-    text("● LE (A3): -- kΩ", 615, 44);
+    // Ausgegraut: D2/D3 hochohmig (INPUT / Hi-Z)
+    stroke(isHoveringContactBox ? color(100, 116, 139) : color(203, 213, 225));
+    strokeWeight(1.5);
+    fill(226, 232, 240, 235);
+    rect(CONTACT_BOX.x, CONTACT_BOX.y, CONTACT_BOX.w, CONTACT_BOX.h, 4);
+    noStroke();
+
+    textSize(12);
+    textStyle(BOLD);
+    fill(100, 116, 139);
+    text("○ RE: Messung aus", CONTACT_BOX.x + 10, 24);
+    text("○ LE: Messung aus", CONTACT_BOX.x + 10, 44);
+
+    textStyle(NORMAL);
+    textSize(11);
+    fill(120, 130, 145);
+    text("D2/D3: Hi-Z", CONTACT_BOX.x + 195, 24);
+    text("Klick = AN", CONTACT_BOX.x + 195, 44);
   }
 
   pop();
+}
+
+function isPointInContactBox(px, py) {
+  return (
+    px >= CONTACT_BOX.x &&
+    px <= CONTACT_BOX.x + CONTACT_BOX.w &&
+    py >= CONTACT_BOX.y &&
+    py <= CONTACT_BOX.y + CONTACT_BOX.h
+  );
+}
+
+function mousePressed() {
+  if (isPointInContactBox(mouseX, mouseY)) {
+    setContactCheckEnabled(!contactCheckEnabled);
+  }
+}
+
+function mouseMoved() {
+  const over = isPointInContactBox(mouseX, mouseY);
+  if (over !== isHoveringContactBox) {
+    isHoveringContactBox = over;
+    if (mainCanvas) {
+      mainCanvas.style("cursor", over ? "pointer" : "default");
+    }
+    needsRedraw = true;
+  }
 }
 
 function drawContactRow(x, y, sideLabel, info, uMv) {

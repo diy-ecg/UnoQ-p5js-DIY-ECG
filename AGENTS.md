@@ -43,7 +43,7 @@ Elektroden (PASSIV/AKTIV) → Verstärker-Shield (A0–A3)
 - **Verstärker:** Quad-Op-Amp **MCP6004** (Single-Supply `3,3 V`, `VG = 1,65 V`), Gesamtverstärkung **`ECG_GAIN = 210`**
 - **Elektrodenanschlüsse:** 2× **Same Sky RCJ-012** RCA-Buchsen (`J_RE1` rechter Arm, `J_LE1` linker Arm); die äußeren RCA-Schirme führen **`REF`** (`VG` über `R_VG1 = 100 kΩ`), **nicht** `GND`
 - **Eingangs-Hochpass:** `C1 = C2 = 33 nF`, `R_EL1 = R_EL2 = 10 MΩ` nach `VG` ($f_g \approx 0{,}48\,\text{Hz}$)
-- **DC-Elektrodenkontakt-Abgriff (vor `C1`/`C2`):** `R_EL3 = R_EL4 = 10 MΩ` Pull-Downs nach `GND`, gefolgt von RC-Tiefpässen (`R_EL5 = R_EL6 = 3,3 MΩ`, `C3 = C4 = 100 nF`, $f_g \approx 0{,}48\,\text{Hz}$) an `A2` und `A3`
+- **DC-Elektrodenkontakt-Abgriff (vor `C1`/`C2`):** `R_EL3 = R_EL4 = 10 MΩ` Pull-Downs über **`D2`/`D3`** (im Messmodus auf `OUTPUT LOW` / `GND` gezogen; im inaktiven Modus auf `INPUT` / Hi-Z geschaltet, um die Pull-Downs hochohmig abzukoppeln), gefolgt von RC-Tiefpässen (`R_EL5 = R_EL6 = 3,3 MΩ`, `C3 = C4 = 100 nF`, $f_g \approx 0{,}48\,\text{Hz}$) an `A2` und `A3`
 - **PPG-Anschluss (`J10`):** 3-Pin gewinkelte Stiftleiste (`A1`, `+3V3`, `GND`) für externen optischen Pulssensor
 
 #### ADC-Pinbelegung Shield v4 (`J4`)
@@ -179,6 +179,7 @@ Architekturprinzip: Das Backend ist eine kleine, stabile Arduino App, die **kein
   - `adc_set_reference(volts)` → interne Referenz (`2,5 / 2,05 / 1,8 / 1,5 V`)
   - `adc_get_frame()` → liefert MsgPack-Binary-Frame
   - `dac_set_waveform(channel, waveform_type, freq_hz, amplitude)` / `dac_off(channel)`
+  - `digital_write(pin, value)` / `digital_read(pin)` / `pin_mode(pin, mode)` (`0 = INPUT` / Hi-Z, `1 = OUTPUT`, `2 = INPUT_PULLUP`) – u. a. zum Schalten von `D2`/`D3` zwischen `GND` und `Hi-Z` für die Elektrodenkontaktmessung
 - **Binäres Frame-Format (Little-Endian, unverändert):**
   `[uint8 count][uint32 t0_ms][count × (uint16 tagged_value + uint8 dt_ms)]`
   mit `tagged_value = (channel_index << 14) | (adc_value & 0x3FFF)` (Bits 15–14 = Kanal-Tag `0..3`, Bits 13–0 = 14-Bit-ADC-Wert).
@@ -213,7 +214,7 @@ Klassische (nicht-modulare) p5.js-Skripte mit gemeinsamem Top-Level-Scope, gelad
   - `A3` (Kontakt Links `LE`): `fa = 200 Hz`, `avg = 40` → **`5 Hz`** Ausgabe.
 - **Kalibrierung:** `ADC_MAX = 16383`, `V_REF_V = 3.3`, `VG_V = 1.65`, `ECG_GAIN = 210` → `min`/`max`/`dif` und CSV `value_mv` zeigen Körperspannung in `mV`.
 - **Standard-Filter beim Start:** `HP 1.0 Hz`, `TP 30 Hz`, `Notch 50 Hz (Q = 3.0)` aktiv; `Avg (4)` und `Adaptiv`-Glättung standardmäßig aus (BPM/Polarität/Threshold laufen trotzdem immer mit).
-- **Elektrodenkontakt (`A2`/`A3`):** `200 ms` MCU-Mittelung (`avg = 40` @ `200 Hz`) + `2`-Sample-Glättung im Browser (`400 ms` = 20 volle 50-Hz-Perioden) → Widerstand in `kΩ` (`< 250 kΩ` bei sehr gutem Kontakt) + 4-Stufen-Ampel + DC-Spannung in `mV`.
+- **Elektrodenkontakt (`A2`/`A3` + `D2`/`D3`):** `200 ms` MCU-Mittelung (`avg = 40` @ `200 Hz`) + `2`-Sample-Glättung im Browser (`400 ms` = 20 volle 50-Hz-Perioden) → Widerstand in `kΩ` (`< 250 kΩ` bei sehr gutem Kontakt) + 4-Stufen-Ampel + DC-Spannung in `mV`. Die Kontakt-HUD-Box ist als **Toggle-Button** klickbar: aktiv zieht `D2`/`D3` auf `GND` (`OUTPUT LOW`), inaktiv schaltet `D2`/`D3` hochohmig (`INPUT` / Hi-Z) und graut die Anzeige aus.
 
 ### 5.3 Signalverarbeitungs-Richtlinien
 - **DC-Kontaktmittelung (`A2`/`A3`):** Immer über ein ganzzahliges Vielfaches von **`20 ms`** mitteln (z. B. `500 ms` oder `1000 ms`), damit sich 50-Hz-Restbrummen vollständig herausmittelt.

@@ -10,6 +10,8 @@ const ADC_RATE_HZ = ECG_FA_HZ / ECG_AVG; // Effektive EKG-Rate im Browser (200 H
 const CONTACT_FA_HZ = 200; // Interne MCU-Abtastrate für A2/A3 (niedriger S&H-Strom bei 3,3 MΩ)
 const CONTACT_AVG = 40; // 40 Samples @ 200 Hz = 200 ms (10 volle 50-Hz-Perioden) -> 5 Hz Übertragungsrate
 const CONTACT_AVG_SAMPLES = 2; // Zusätzliche Glättung im Browser: 2 × 200 ms = 400 ms (20 volle 50-Hz-Perioden)
+const CONTACT_PIN_RE = 2; // Digital-Pin D2: Pull-Down nach GND für Kontaktmessung RE (A2)
+const CONTACT_PIN_LE = 3; // Digital-Pin D3: Pull-Down nach GND für Kontaktmessung LE (A3)
 
 const ADC_MAX = 16383; // 14-Bit ADC (0..16383)
 const V_REF_V = 3.3; // Betriebsspannung Arduino Uno Q in Volt
@@ -32,6 +34,7 @@ let adc;
 let paused = false; // attachFilter() (filters.js) prüft dieses Flag
 let needsRedraw = true; // Dirty-Flag: Zeichnen nur, wenn neue Daten vorliegen
 let bpmEnabled = true; // Gecachter Checkbox-Zustand (vermeidet DOM-Abfragen in draw())
+let contactCheckEnabled = true; // Elektrodenkontakt-Messung aktiv (D2/D3 = GND) oder aus (D2/D3 = Hi-Z)
 let selectedLead = "I"; // Aktuell gewählte Ableitung ("I", "II" oder "III")
 
 let filterChain;
@@ -101,11 +104,41 @@ async function setup() {
   dcAvgA2 = makeDcAverager(CONTACT_AVG_SAMPLES);
   dcAvgA3 = makeDcAverager(CONTACT_AVG_SAMPLES);
   adc[2].onData((samples) => {
-    if (!paused) dcAvgA2.pushBatch(samples);
+    if (!paused && contactCheckEnabled) dcAvgA2.pushBatch(samples);
   });
   adc[3].onData((samples) => {
-    if (!paused) dcAvgA3.pushBatch(samples);
+    if (!paused && contactCheckEnabled) dcAvgA3.pushBatch(samples);
   });
+
+  // D2/D3 beim Start entsprechend contactCheckEnabled schalten (GND vs. Hi-Z)
+  await setContactCheckEnabled(contactCheckEnabled);
+}
+
+/**
+ * Aktiviert oder deaktiviert die DC-Elektrodenkontaktmessung über D2 und D3:
+ * - aktiv (true):  D2 & D3 als OUTPUT LOW (GND) -> Pull-Downs aktiv
+ * - inaktiv (false): D2 & D3 als INPUT (Hi-Z)   -> Pull-Downs hochohmig abgekoppelt
+ */
+async function setContactCheckEnabled(enabled) {
+  contactCheckEnabled = Boolean(enabled);
+  if (contactCheckEnabled) {
+    if (dcAvgA2) dcAvgA2.reset();
+    if (dcAvgA3) dcAvgA3.reset();
+    try {
+      await digitalWrite(CONTACT_PIN_RE, false);
+      await digitalWrite(CONTACT_PIN_LE, false);
+    } catch (err) {
+      console.error("[contact] D2/D3 -> GND fehlgeschlagen:", err);
+    }
+  } else {
+    try {
+      await setPinMode(CONTACT_PIN_RE, "input");
+      await setPinMode(CONTACT_PIN_LE, "input");
+    } catch (err) {
+      console.error("[contact] D2/D3 -> INPUT (Hi-Z) fehlgeschlagen:", err);
+    }
+  }
+  needsRedraw = true;
 }
 
 function draw() {
@@ -153,6 +186,11 @@ function makeDcAverager(windowSize) {
     },
     meanRaw() {
       return count > 0 ? sum / count : null;
+    },
+    reset() {
+      idx = 0;
+      count = 0;
+      sum = 0;
     },
   };
 }

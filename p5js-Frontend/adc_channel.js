@@ -93,3 +93,35 @@ function setupADC({ channels, bufferSize }) {
     });
   });
 }
+
+/**
+ * Sets a digital pin (D0..D21) as OUTPUT and drives it HIGH (true) or LOW (false / GND).
+ */
+function digitalWrite(pin, value) {
+  return new Promise((resolve, reject) => {
+    socket.emit("digital_write", { pin, value: Boolean(value) });
+    socket.once("digital_write_response", (result) => {
+      if (!result || result.error) {
+        reject(new Error((result && result.error) || "digital_write failed"));
+        return;
+      }
+      resolve(Boolean(result.ok));
+    });
+  });
+}
+
+/**
+ * Sets a digital pin's mode: "input" (high-Z), "output", or "input_pullup".
+ */
+function setPinMode(pin, mode) {
+  return new Promise((resolve, reject) => {
+    socket.emit("pin_mode", { pin, mode });
+    socket.once("pin_mode_response", (result) => {
+      if (!result || result.error) {
+        reject(new Error((result && result.error) || "pin_mode failed"));
+        return;
+      }
+      resolve(Boolean(result.ok));
+    });
+  });
+}
